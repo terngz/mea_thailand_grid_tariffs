@@ -21,7 +21,7 @@ Custom Component for Home Assistant to parse real-time electricity tariff rates 
   * **Rate 2.2.2:** TOU < 12 kV (On-Peak / Off-Peak)
 * **Automatic Ft Tracking:** Fetches current Ft values with satang-per-unit state attributes.
 * **Service Charge Tracking:** Dedicated monthly base service charge entity per tariff selection.
-* **TOU Status Tracking:** Status sensor indicating current On-Peak / Off-Peak period (accounting for weekends and public holidays, customizable via `holidays.txt`).
+* **TOU Status Tracking:** Status and day-type sensors indicating current On-Peak / Off-Peak period (accounting for weekends and MEA public holidays automatically fetched from the official MEA website and persisted to `holidays.txt` as an offline fallback).
 * **UI Config Flow:** Easy configuration directly through the Home Assistant interface, with a first step to choose the tariff category (Type 1 Residential or Type 2 Small General Service).
 
 ---

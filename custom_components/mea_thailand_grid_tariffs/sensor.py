@@ -1,6 +1,7 @@
 """Sensor platform สำหรับ MEA Thailand Grid Tariffs."""
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from datetime import time, timedelta
 import logging
 import os
@@ -22,7 +23,7 @@ from .const import (
     sub_tariff_id_slug,
     sub_tariff_label,
 )
-from .coordinator import MeaTariffCoordinator
+from .coordinator import MeaTariffCoordinator, load_holidays
 
 _LOGGER = logging.getLogger(__name__)
 CURRENCY = "THB"
@@ -48,23 +49,7 @@ def _sub_code_label(block_key: str) -> str:
     return labels.get(str(block_key), str(block_key))
 
 
-def load_holidays(folder_path: str) -> set[str]:
-    """โหลดรายการวันหยุดจากไฟล์ holidays.txt (YYYY-MM-DD)."""
-    file_path = os.path.join(folder_path, "holidays.txt")
-    holidays = set()
-    if os.path.exists(file_path):
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#"):
-                        holidays.add(line)
-        except Exception as err:
-            _LOGGER.error("ไม่สามารถอ่านไฟล์ holidays.txt ได้: %s", err)
-    return holidays
-
-
-def _tou_status_at(now, holidays: set[str]) -> str:
+def _tou_status_at(now, holidays: AbstractSet[str]) -> str:
     """Return the TOU On/Off-Peak status at a given local datetime.
 
     ใช้ datetime object (ไม่ใช่ฟังก์ชันจาก HA) เพื่อให้ทดสอบได้ด้วย freezegun."""
@@ -89,7 +74,7 @@ def _tou_status_at(now, holidays: set[str]) -> str:
     return "Off Peak"
 
 
-def _day_type_at(now, holidays: set[str]) -> str:
+def _day_type_at(now, holidays: AbstractSet[str]) -> str:
     """Return the TOU day type: Holiday, Weekend, or Weekday.
 
     ลำดับความสำคัญเหมือน _tou_status_at (Holiday > Weekend > Weekday)."""
@@ -281,13 +266,17 @@ class MeaTouTimeBase(MeaBase):
         self._attr_name = name
         self._unsub_timer = None
 
-    def _value_at(self, now, holidays: set[str]) -> str:
+    def _value_at(self, now, holidays: AbstractSet[str]) -> str:
         raise NotImplementedError
 
     @property
     def native_value(self) -> str:
         now = dt_util.now()
-        holidays = load_holidays(self._folder_path)
+        holidays = (
+            self.coordinator.data.get("holidays", frozenset())
+            if self.coordinator.data
+            else frozenset()
+        )
         return self._value_at(now, holidays)
 
     def _next_change(self, now):
@@ -325,6 +314,9 @@ class MeaTouTimeBase(MeaBase):
         )
 
     async def _async_refresh(self, _now) -> None:
+        now = dt_util.now()
+        if self.coordinator.should_check_holidays(now):
+            self.hass.async_create_task(self.coordinator.async_refresh_holidays())
         self.async_write_ha_state()
         self._schedule_next()
 
@@ -347,7 +339,7 @@ class MeaTouStatusSensor(MeaTouTimeBase):
             name="TOU Time Status",
         )
 
-    def _value_at(self, now, holidays: set[str]) -> str:
+    def _value_at(self, now, holidays: AbstractSet[str]) -> str:
         return _tou_status_at(now, holidays)
 
 
@@ -361,8 +353,23 @@ class MeaTouDayTypeSensor(MeaTouTimeBase):
             name="TOU Day Type",
         )
 
-    def _value_at(self, now, holidays: set[str]) -> str:
+    def _value_at(self, now, holidays: AbstractSet[str]) -> str:
         return _day_type_at(now, holidays)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        data = self.coordinator.data or {}
+        holidays = data.get("holidays", frozenset())
+        holiday_names = data.get("holiday_names", {})
+        date_str = dt_util.now().strftime("%Y-%m-%d")
+        holiday_name = holiday_names.get(date_str) if date_str in holidays else None
+        return {
+            "holiday_name": holiday_name,
+            "holiday_source": data.get("holiday_source"),
+            "holiday_years": list(data.get("holiday_years", ())),
+            "holidays_count": len(holidays),
+            "holidays_updated_at": data.get("holidays_updated_at"),
+        }
 
 
 class MeaServiceChargeSensor(MeaBase):

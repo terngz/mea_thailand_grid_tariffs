@@ -5,7 +5,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from datetime import datetime
+from datetime import date, datetime
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +45,9 @@ class _TableCollector(HTMLParser):
             self._skip_depth += 1
             return
         if self._skip_depth:
+            return
+        if tag == "br" and self._cell is not None:
+            self._cell.append(" ")
             return
 
         if tag == "table":
@@ -365,3 +368,241 @@ def parse_ft(html: str) -> float | None:
         return float(m.group(1))
 
     return None
+
+
+# --- TOU Off-Peak Holidays Parser -----------------------------------------
+
+_THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+_THAI_MONTHS: dict[str, int] = {
+    "มกราคม": 1,
+    "กุมภาพันธ์": 2,
+    "มีนาคม": 3,
+    "เมษายน": 4,
+    "พฤษภาคม": 5,
+    "มิถุนายน": 6,
+    "กรกฎาคม": 7,
+    "สิงหาคม": 8,
+    "กันยายน": 9,
+    "ตุลาคม": 10,
+    "พฤศจิกายน": 11,
+    "ธันวาคม": 12,
+    "ม.ค.": 1,
+    "ม.ค": 1,
+    "ก.พ.": 2,
+    "ก.พ": 2,
+    "มี.ค.": 3,
+    "มี.ค": 3,
+    "เม.ย.": 4,
+    "เม.ย": 4,
+    "พ.ค.": 5,
+    "พ.ค": 5,
+    "มิ.ย.": 6,
+    "มิ.ย": 6,
+    "ก.ค.": 7,
+    "ก.ค": 7,
+    "ส.ค.": 8,
+    "ส.ค": 8,
+    "ก.ย.": 9,
+    "ก.ย": 9,
+    "ต.ค.": 10,
+    "ต.ค": 10,
+    "พ.ย.": 11,
+    "พ.ย": 11,
+    "ธ.ค.": 12,
+    "ธ.ค": 12,
+}
+
+_EN_MONTHS: dict[str, int] = {
+    "january": 1,
+    "february": 2,
+    "march": 3,
+    "april": 4,
+    "may": 5,
+    "june": 6,
+    "july": 7,
+    "august": 8,
+    "september": 9,
+    "october": 10,
+    "november": 11,
+    "december": 12,
+    "sept": 9,
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+_MONTH_MAP: dict[str, int] = {**_THAI_MONTHS, **_EN_MONTHS}
+
+_THAI_MONTH_ALT = "|".join(
+    re.escape(m) for m in sorted(_THAI_MONTHS, key=len, reverse=True)
+)
+_EN_MONTH_ALT = "|".join(
+    re.escape(m) for m in sorted(_EN_MONTHS, key=len, reverse=True)
+)
+_MONTH_PATTERN = (
+    rf"(?:{_THAI_MONTH_ALT}|(?<![A-Za-z])(?:{_EN_MONTH_ALT})\.?(?![A-Za-z]))"
+)
+
+_DAY_PART = r"\d{1,2}(?:\s*(?:[-–—]|ถึง)\s*\d{1,2})?"
+_DAYS_EXPR = rf"{_DAY_PART}(?:\s*(?:,|และ|&)\s*{_DAY_PART})*"
+_CELL_DATE_RE = re.compile(
+    rf"(?<!\d)(?P<days>{_DAYS_EXPR})\s*(?P<month>{_MONTH_PATTERN})",
+    re.IGNORECASE,
+)
+
+_HEADER_YEAR_RE = re.compile(
+    r"^(?:ปี\s*)?(?:พ\.?\s*ศ\.?\s*|ค\.?\s*ศ\.?\s*|B\.?\s*E\.?\s*|A\.?\s*D\.?\s*)?(\d{4})$",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class ParsedHolidays:
+    dates: frozenset[str] = field(default_factory=frozenset)
+    names: dict[str, str] = field(default_factory=dict)
+    years: tuple[int, ...] = ()
+
+
+def _normalize_digits(text: str) -> str:
+    return text.translate(_THAI_DIGITS)
+
+
+def _extract_header_year(cell: str) -> int | None:
+    cleaned = _clean(_normalize_digits(cell))
+    m = _HEADER_YEAR_RE.match(cleaned)
+    if not m:
+        return None
+    year = int(m.group(1))
+    if 2400 <= year <= 2700:
+        return year - 543
+    if 2000 <= year <= 2100:
+        return year
+    return None
+
+
+def _parse_dates_in_cell(cell_text: str, year: int) -> list[str]:
+    cleaned = _clean(_normalize_digits(cell_text))
+    if not cleaned or cleaned in {"-", "–", "—"}:
+        return []
+
+    results: list[str] = []
+    for match in _CELL_DATE_RE.finditer(cleaned):
+        month_raw = match.group("month").strip()
+        month = _MONTH_MAP.get(month_raw)
+        if month is None:
+            month = _MONTH_MAP.get(month_raw.lower().rstrip("."))
+        if month is None:
+            continue
+
+        days_str = match.group("days")
+        for part in re.split(r"\s*(?:,|และ|&)\s*", days_str):
+            part = part.strip()
+            if not part:
+                continue
+            range_match = re.fullmatch(
+                r"(\d{1,2})\s*(?:[-–—]|ถึง)\s*(\d{1,2})", part
+            )
+            if range_match:
+                start_day = int(range_match.group(1))
+                end_day = int(range_match.group(2))
+                if not (1 <= start_day <= end_day <= 31):
+                    continue
+                day_nums = range(start_day, end_day + 1)
+            elif part.isdigit():
+                day_nums = (int(part),)
+            else:
+                continue
+
+            for day_num in day_nums:
+                try:
+                    results.append(date(year, month, day_num).isoformat())
+                except ValueError:
+                    continue
+
+    return results
+
+
+def _select_name_column(header_row: list[str], first_year_col: int) -> int | None:
+    if first_year_col <= 0:
+        return None
+    for idx in range(first_year_col):
+        cell_lower = _clean(header_row[idx]).lower()
+        if any(
+            kw in cell_lower
+            for kw in ("วันหยุด", "holiday", "รายการ", "ชื่อ")
+        ):
+            return idx
+    if first_year_col >= 2:
+        col0 = _clean(header_row[0]).lower()
+        if any(kw in col0 for kw in ("ลำดับ", "no", "#")):
+            return 1
+    return first_year_col - 1
+
+
+def parse_holidays(html: str) -> ParsedHolidays:
+    """Parse MEA TOU Off-Peak public holidays table into CE dates, names, and years."""
+    if not html:
+        return ParsedHolidays()
+
+    collector = _TableCollector()
+    try:
+        collector.feed(html)
+        collector.close()
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Parse holidays HTML error: %s", err)
+        return ParsedHolidays()
+
+    dates: set[str] = set()
+    names: dict[str, str] = {}
+    years_with_dates: set[int] = set()
+
+    for table in collector.tables:
+        rows = table.get("rows", [])
+        header_idx: int | None = None
+        year_cols: dict[int, int] = {}
+
+        for r_idx, row in enumerate(rows):
+            found: dict[int, int] = {}
+            for c_idx, cell in enumerate(row):
+                ce_year = _extract_header_year(cell)
+                if ce_year is not None:
+                    found[c_idx] = ce_year
+            if found:
+                header_idx = r_idx
+                year_cols = found
+                break
+
+        if header_idx is None or not year_cols:
+            continue
+
+        name_col = _select_name_column(rows[header_idx], min(year_cols))
+
+        for row in rows[header_idx + 1 :]:
+            holiday_name = ""
+            if name_col is not None and name_col < len(row):
+                holiday_name = _clean(row[name_col])
+
+            for col_idx, ce_year in year_cols.items():
+                if col_idx >= len(row):
+                    continue
+                parsed_dates = _parse_dates_in_cell(row[col_idx], ce_year)
+                for iso_date in parsed_dates:
+                    dates.add(iso_date)
+                    years_with_dates.add(ce_year)
+                    if holiday_name:
+                        names.setdefault(iso_date, holiday_name)
+
+    return ParsedHolidays(
+        dates=frozenset(dates),
+        names=names,
+        years=tuple(sorted(years_with_dates)),
+    )

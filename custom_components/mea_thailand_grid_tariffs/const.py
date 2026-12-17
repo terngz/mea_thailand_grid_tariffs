@@ -10,6 +10,7 @@ _LOGGER = logging.getLogger(__name__)
 DOMAIN = "mea_thailand_grid_tariffs"
 INTEGRATION_NAME = "MEA Thailand Grid Tariffs"
 DEFAULT_SCAN_INTERVAL_DAYS = 30
+HOLIDAY_ROLLOVER_COOLDOWN_HOURS = 24
 
 BASE = "https://www.mea.or.th"
 
@@ -28,6 +29,11 @@ FT_URLS: list[str] = [
     f"{BASE}/our-services/service-rates/ft/statistics",
     f"{BASE}/our-services/tariff-calculation/latestft",
     f"{BASE}/our-services/service-rates/latestft/acj9pdObH",
+]
+
+HOLIDAY_URLS: list[str] = [
+    f"{BASE}/electricity/electricity-tariffs/B0kv94Yol",
+    f"{BASE}/electricity/electricity-tariffs/off-peak",
 ]
 
 FALLBACK_FT = 0.1623
