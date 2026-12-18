@@ -21,7 +21,9 @@ Custom Component for Home Assistant to parse real-time electricity tariff rates 
   * **Rate 2.2.2:** TOU < 12 kV (On-Peak / Off-Peak)
 * **Automatic Ft Tracking:** Fetches current Ft values with satang-per-unit state attributes.
 * **Service Charge Tracking:** Dedicated monthly base service charge entity per tariff selection.
-* **TOU Status Tracking:** Status and day-type sensors indicating current On-Peak / Off-Peak period (accounting for weekends and MEA public holidays automatically fetched from the official MEA website and persisted to `holidays.txt` as an offline fallback).
+* **TOU Status Tracking:** Status and day-type sensors indicating current On-Peak / Off-Peak period (accounting for weekends and MEA public holidays).
+* **Local-First Holiday Sync:** The MEA TOU Off-Peak holiday list is fetched from the official MEA website and stored in `holidays.txt`. On subsequent runs the local file is used first, and the website is only queried when the current year is missing or during the December 20–31 rollover window for next year's holidays.
+* **Manual Holiday Refresh:** TOU configurations include a **Refresh holidays** button that forces an immediate fetch from the MEA website and rewrites `holidays.txt`, bypassing the automatic schedule and cooldown checks.
 * **UI Config Flow:** Easy configuration directly through the Home Assistant interface, with a first step to choose the tariff category (Type 1 Residential or Type 2 Small General Service).
 
 ---
@@ -140,6 +142,40 @@ The entities generated depend on the sub-tariff category selected during integra
 
 ---
 
+## Button Entities
+
+Button entities are created per config entry. All entity IDs use the base prefix `button.mea_thailand_grid_tariff_`.
+
+| Button | Entity ID Pattern | Available For | Description |
+| :--- | :--- | :--- | :--- |
+| **Refresh Tariffs** | `button.mea_thailand_grid_tariff_<slug>_refresh` | All tariffs | Re-fetches tariff rates and Ft from the MEA website |
+| **Refresh Holidays** | `button.mea_thailand_grid_tariff_<slug>_refresh_holidays` | TOU tariffs only (1.3.1, 1.3.2, 2.2.1, 2.2.2) | Forces a fresh fetch of the TOU holiday list and rewrites `holidays.txt` |
+
+---
+
+## TOU Off-Peak Holidays
+
+TOU tariffs treat MEA public holidays as Off-Peak days for the entire day. The integration keeps the MEA TOU Off-Peak holiday list in `holidays.txt` (one `YYYY-MM-DD` date per line, inside the integration directory).
+
+### How the holiday list is kept up to date
+
+* **Local-first loading:** On startup and on normal refreshes, the integration reads the local `holidays.txt` first instead of fetching the MEA website. The website is only fetched when the local file does not yet contain the current year's holidays.
+* **Automatic yearly rollover check:** During the December 20–31 window, the integration checks whether next year's holidays are already present. If not, it fetches the updated list from the MEA website once per day (with a 24-hour cooldown between attempts) and writes it to `holidays.txt`.
+* **Manual force refresh:** For TOU configurations, the **Refresh holidays** button performs an immediate fetch from the MEA website and rewrites `holidays.txt`, bypassing the yearly window and cooldown checks.
+* **Offline fallback:** If the MEA website is unavailable, the integration keeps using the last known holidays from memory or `holidays.txt`; the TOU status sensors continue to work with weekend and time-of-day rules.
+
+The **TOU Day Type** sensor exposes the current holiday metadata as state attributes:
+
+* `holiday_source` — `mea_web` when freshly fetched, or `file` when loaded from `holidays.txt`
+* `holiday_years` — list of years covered by the loaded holidays
+* `holidays_count` — number of holiday dates loaded
+* `holidays_updated_at` — timestamp of the last successful fetch (when available)
+* `holiday_name` — holiday name for today, when provided by the MEA website (live fetch only)
+
+> The holiday list only affects which days are treated as Off-Peak for TOU tariffs. Weekend rules, the daily On-Peak window (09:00–22:00 on weekdays), and all tariff/Ft rates are unchanged.
+
+---
+
 ## Installation
 
 ### Method 1: HACS (Custom Repository)
@@ -178,7 +214,5 @@ The entities generated depend on the sub-tariff category selected during integra
 ---
 
 ## Acknowledgements & Inspiration
-
-* **Project Inspiration:** This project was inspired by [Manneaber/hacs-mea-electricity-tariffs](https://github.com/Manneaber/hacs-mea-electricity-tariffs/). As the original repository is not update, this custom component was built from scratch to provide a modern, updated, and tailored solution.
 
 * **Development Approach:** No legacy code from the original repository was used. The codebase was completely rewritten from the ground up using **AI Vibe Coding** (assisted by Claude & Gemini) to fit a new architecture, custom entity structure, and personal preferences.

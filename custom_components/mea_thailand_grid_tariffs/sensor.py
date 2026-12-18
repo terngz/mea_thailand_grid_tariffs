@@ -23,7 +23,8 @@ from .const import (
     sub_tariff_id_slug,
     sub_tariff_label,
 )
-from .coordinator import MeaTariffCoordinator, load_holidays
+from .coordinator import MeaTariffCoordinator, _is_tou_sub_tariff
+
 
 _LOGGER = logging.getLogger(__name__)
 CURRENCY = "THB"
@@ -129,8 +130,8 @@ async def async_setup_entry(
             if getattr(block, "off_peak", None) is not None:
                 entities.append(MeaTouRateSensor(coordinator, entry, block.key, "off_peak"))
 
-            # เพิ่มเฉพาะ Sensor บอกสถานะช่วงเวลา TOU เมื่อเลือกอัตรา 1.3.x
-            if "131" in target_sub or "132" in target_sub or "tou" in b_key:
+            # เพิ่ม Sensor สถานะ/ประเภทวัน TOU เมื่อ tariff เป็น TOU (ใช้ helper กลางจาก coordinator)
+            if _is_tou_sub_tariff(target_sub) or _is_tou_sub_tariff(b_key):
                 entities.append(MeaTouStatusSensor(coordinator, entry, block.key, integration_folder))
                 entities.append(MeaTouDayTypeSensor(coordinator, entry, block.key, integration_folder))
 
@@ -252,7 +253,7 @@ class MeaTouTimeBase(MeaBase):
     """Base class สำหรับ sensor ที่ขึ้นกับช่วงเวลา TOU (Status / Day Type).
 
     ดูแลการ schedule ให้รีเฟรชเองตามเวลาจริง (09:00 / 22:00 / เที่ยงคืน) โดยไม่ต้องพึ่ง
-    รอบสแกนของ coordinator (ซึ่งถี่แค่ทุก 90 วัน) — subclass ต้อง implement _value_at()."""
+    รอบสแกนของ coordinator (ซึ่งถี่แค่ทุก 30 วัน) — subclass ต้อง implement _value_at()."""
 
     _attr_icon = "mdi:clock-check-outline"
 

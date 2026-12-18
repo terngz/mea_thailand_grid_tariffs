@@ -16,13 +16,18 @@ from .const import (
     sub_tariff_id_slug,
     sub_tariff_label,
 )
-from .coordinator import MeaTariffCoordinator
+from .coordinator import MeaTariffCoordinator, _is_tou_sub_tariff
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, add_entities: AddEntitiesCallback
 ) -> None:
-    add_entities([MeaRefreshButton(hass.data[DOMAIN][entry.entry_id], entry)])
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    entities: list[ButtonEntity] = [MeaRefreshButton(coordinator, entry)]
+    sub_tariff = str(entry.data.get(CONF_SUB_TARIFF, "")).strip().lower()
+    if _is_tou_sub_tariff(sub_tariff):
+        entities.append(MeaRefreshHolidaysButton(coordinator, entry))
+    add_entities(entities)
 
 
 class MeaRefreshButton(CoordinatorEntity[MeaTariffCoordinator], ButtonEntity):
@@ -51,3 +56,30 @@ class MeaRefreshButton(CoordinatorEntity[MeaTariffCoordinator], ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_request_refresh()
+
+
+class MeaRefreshHolidaysButton(CoordinatorEntity[MeaTariffCoordinator], ButtonEntity):
+    """ปุ่ม Refresh วันหยุด TOU — กดแล้ว fetch ใหม่ บันทึก holidays.txt ทันที."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Refresh holidays"
+    _attr_icon = "mdi:calendar-refresh"
+
+    def __init__(self, coordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        sub_tariff = str(entry.data.get(CONF_SUB_TARIFF, "")).strip().lower()
+        id_slug = sub_tariff_id_slug(sub_tariff)
+
+        self._attr_unique_id = f"{entry.entry_id}_refresh_holidays"
+        self._attr_suggested_object_id = f"{ENTITY_ID_BASE}_{id_slug}_refresh_holidays"
+
+        # ใช้ label เดียวกับ sensor.py เพื่อไม่ให้ device name ถูกเขียนทับ
+        language = getattr(coordinator.hass.config, "language", None)
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            model=INTEGRATION_NAME,
+            name=f"MEA {sub_tariff_label(sub_tariff, language)}",
+        )
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_refresh_holidays(force=True)

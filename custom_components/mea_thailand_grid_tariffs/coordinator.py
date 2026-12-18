@@ -73,7 +73,7 @@ def load_holidays(folder_path: str) -> set[str]:
 
 def _is_tou_sub_tariff(sub_tariff_key: str) -> bool:
     key = str(sub_tariff_key).strip().lower()
-    return "tou" in key or "131" in key or "132" in key
+    return "tou" in key or "131" in key or "132" in key or "221" in key or "222" in key
 
 
 def _extract_years_from_dates(dates: frozenset[str] | set[str]) -> tuple[int, ...]:
@@ -226,7 +226,7 @@ def _get_fallback_blocks(tariff_key: str) -> list[RateBlock]:
 
 
 class MeaTariffCoordinator(DataUpdateCoordinator):
-    """ดึงข้อมูลจากเว็บ MEA ทุก 12 ชั่วโมง."""
+    """ดึงข้อมูลจากเว็บ MEA ทุก 30 วัน"""
 
     def __init__(
         self,
@@ -342,18 +342,59 @@ class MeaTariffCoordinator(DataUpdateCoordinator):
         except OSError as err:
             _LOGGER.warning("เขียน holidays.txt ไม่สำเร็จ: %s", err)
 
-    async def _resolve_holidays(self) -> dict:
+    async def _read_holidays_file(self) -> frozenset[str]:
+        dates = await self.hass.async_add_executor_job(
+            load_holidays, str(self._integration_dir)
+        )
+        return frozenset(dates)
+
+    async def _fetch_and_store_holidays(self, check_now: datetime) -> dict | None:
+        """ดึงวันหยุดจากเว็บ บันทึกลง holidays.txt แล้วคืนข้อมูลวันหยุด (ต้องถือ _holiday_lock)."""
+        # บันทึกเวลาตรวจสอบก่อน await I/O เพื่อกัน sensor หลายตัวเรียกซ้ำพร้อมกัน
+        self._last_holiday_check = check_now
         fetched = await self._fetch_holidays_from_web()
-        if fetched is not None:
-            parsed, source_url = fetched
-            updated_at = dt_util.now().isoformat()
-            await self._save_holidays_file(parsed.dates, source_url, updated_at)
+        if fetched is None:
+            return None
+
+        parsed, source_url = fetched
+        updated_at = check_now.isoformat()
+        await self._save_holidays_file(parsed.dates, source_url, updated_at)
+        _LOGGER.info(
+            "อัพเดทวันหยุด TOU สำเร็จ: %d วัน (ปี %s) จาก %s",
+            len(parsed.dates),
+            parsed.years,
+            source_url,
+        )
+        return {
+            "holidays": parsed.dates,
+            "holiday_names": parsed.names,
+            "holiday_years": parsed.years,
+            "holiday_source": "mea_web",
+            "holidays_updated_at": updated_at,
+        }
+
+    async def _resolve_holidays(self) -> dict:
+        """อ่าน holidays.txt ก่อน (local-first) — fetch เว็บเฉพาะเมื่อข้อมูลในไฟล์ยังไม่ครบ."""
+        file_dates = await self._read_holidays_file()
+        file_years = _extract_years_from_dates(file_dates)
+        check_now = dt_util.now()
+
+        holiday_data: dict | None = None
+        async with self._holiday_lock:
+            # ใช้ helper ตัดสินใจตัวเดียวกับ timer path (เช็คปีปัจจุบัน/ปีถัดไป + cooldown)
+            if self.should_check_holidays(check_now, file_years):
+                holiday_data = await self._fetch_and_store_holidays(check_now)
+
+        if holiday_data is not None:
+            return holiday_data
+
+        if file_dates:
             return {
-                "holidays": parsed.dates,
-                "holiday_names": parsed.names,
-                "holiday_years": parsed.years,
-                "holiday_source": "mea_web",
-                "holidays_updated_at": updated_at,
+                "holidays": file_dates,
+                "holiday_names": {},
+                "holiday_years": file_years,
+                "holiday_source": "file",
+                "holidays_updated_at": None,
             }
 
         if self.data and self.data.get("holidays"):
@@ -366,30 +407,35 @@ class MeaTariffCoordinator(DataUpdateCoordinator):
                 "holidays_updated_at": self.data.get("holidays_updated_at"),
             }
 
-        _LOGGER.warning("ดึงวันหยุดจากเว็บ MEA ไม่สำเร็จ โหลดสำรองจาก holidays.txt")
-        file_dates = frozenset(
-            await self.hass.async_add_executor_job(
-                load_holidays, str(self._integration_dir)
-            )
-        )
+        _LOGGER.warning("ยังไม่มีข้อมูลวันหยุด TOU (ทั้งไฟล์และหน่วยความจำว่าง)")
         return {
-            "holidays": file_dates,
+            "holidays": frozenset(),
             "holiday_names": {},
-            "holiday_years": _extract_years_from_dates(file_dates),
+            "holiday_years": (),
             "holiday_source": "file",
             "holidays_updated_at": None,
         }
 
-    def should_check_holidays(self, now: datetime) -> bool:
-        if not _is_tou_sub_tariff(self.sub_tariff_key) or not self.data:
+    def should_check_holidays(
+        self,
+        now: datetime,
+        holiday_years: tuple[int, ...] | set[int] | None = None,
+    ) -> bool:
+        if not _is_tou_sub_tariff(self.sub_tariff_key):
             return False
 
-        holiday_years = set(self.data.get("holiday_years", ()))
-        needs_current = now.year not in holiday_years
+        if holiday_years is None:
+            if not self.data:
+                return False
+            years = set(self.data.get("holiday_years", ()))
+        else:
+            years = set(holiday_years)
+
+        needs_current = now.year not in years
         needs_next = (
             now.month == 12
             and now.day >= 20
-            and (now.year + 1) not in holiday_years
+            and (now.year + 1) not in years
         )
         if not (needs_current or needs_next):
             return False
@@ -401,35 +447,23 @@ class MeaTariffCoordinator(DataUpdateCoordinator):
 
         return True
 
-    async def async_refresh_holidays(self, now: datetime | None = None) -> bool:
+    async def async_refresh_holidays(
+        self, now: datetime | None = None, force: bool = False
+    ) -> bool:
         check_now = now or dt_util.now()
         async with self._holiday_lock:
-            if not self.should_check_holidays(check_now):
+            if not force and not self.should_check_holidays(check_now):
                 return False
 
-            # บันทึกเวลาตรวจสอบก่อน await I/O เพื่อกัน sensor หลายตัวเรียกซ้ำพร้อมกัน
-            self._last_holiday_check = check_now
-            fetched = await self._fetch_holidays_from_web()
-            if fetched is None:
+            holiday_data = await self._fetch_and_store_holidays(check_now)
+            if holiday_data is None:
                 _LOGGER.warning(
-                    "ตรวจสอบวันหยุด TOU ช่วงเปลี่ยนปีจากเว็บ MEA ไม่สำเร็จ จะลองใหม่หลังครบ %d ชม.",
+                    "ตรวจสอบวันหยุด TOU จากเว็บ MEA ไม่สำเร็จ จะลองใหม่หลังครบ %d ชม.",
                     HOLIDAY_ROLLOVER_COOLDOWN_HOURS,
                 )
                 return False
 
-            parsed, source_url = fetched
-            updated_at = check_now.isoformat()
-            await self._save_holidays_file(parsed.dates, source_url, updated_at)
-            self.async_set_updated_data(
-                {
-                    **(self.data or {}),
-                    "holidays": parsed.dates,
-                    "holiday_names": parsed.names,
-                    "holiday_years": parsed.years,
-                    "holiday_source": "mea_web",
-                    "holidays_updated_at": updated_at,
-                }
-            )
+            self.async_set_updated_data({**(self.data or {}), **holiday_data})
             return True
 
     async def _async_update_data(self) -> dict:
