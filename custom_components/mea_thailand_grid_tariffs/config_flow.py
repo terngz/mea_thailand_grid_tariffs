@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow
+from homeassistant.config_entries import ConfigFlow, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 
 from .const import (
+    CONF_FEED_IN,
     CONF_SUB_TARIFF,
     CONF_TARIFF,
     DOMAIN,
@@ -74,6 +77,7 @@ class MeaTariffConfigFlow(ConfigFlow, domain=DOMAIN):
                 data={
                     CONF_TARIFF: tariff_key,
                     CONF_SUB_TARIFF: sub_key,
+                    CONF_FEED_IN: bool(user_input.get(CONF_FEED_IN, False)),
                 },
             )
 
@@ -88,7 +92,40 @@ class MeaTariffConfigFlow(ConfigFlow, domain=DOMAIN):
                         translation_key="sub_tariff",
                     )
                 ),
+                vol.Optional(CONF_FEED_IN, default=False): BooleanSelector(),
             }
         )
 
         return self.async_show_form(step_id="sub_tariff", data_schema=schema)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> "MeaTariffOptionsFlow":
+        return MeaTariffOptionsFlow(config_entry)
+
+
+class MeaTariffOptionsFlow(OptionsFlow):
+    """Options flow: เปิด/ปิด Feed-in Unit Price sensor สำหรับ config entry ที่มีอยู่."""
+
+    def __init__(self, config_entry) -> None:
+        super().__init__()
+        self._entry = config_entry
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={CONF_FEED_IN: bool(user_input.get(CONF_FEED_IN, False))},
+            )
+
+        current = bool(
+            self._entry.options.get(
+                CONF_FEED_IN, self._entry.data.get(CONF_FEED_IN, False)
+            )
+        )
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_FEED_IN, default=current): BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

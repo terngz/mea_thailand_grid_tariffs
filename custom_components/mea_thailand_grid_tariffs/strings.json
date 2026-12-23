@@ -13,12 +13,24 @@
         "title": "MEA Thailand Grid Tariffs",
         "description": "Select the specific rate you want to track.",
         "data": {
-          "sub_tariff": "Select Electricity Tariff Type"
+          "sub_tariff": "Select Electricity Tariff Type",
+          "feed_in": "For electricity sellers: add MEA Thailand Grid Tariff Feed-in Unit price (2.200 THB/kWh)"
         }
       }
     },
     "abort": {
       "already_configured": "This tariff type is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MEA Thailand Grid Tariffs Options",
+        "description": "Enable optional sensors for this tariff entry.",
+        "data": {
+          "feed_in": "For electricity sellers: add MEA Thailand Grid Tariff Feed-in Unit price (2.200 THB/kWh)"
+        }
+      }
     }
   },
   "selector": {

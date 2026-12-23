@@ -37,9 +37,11 @@ HOLIDAY_URLS: list[str] = [
 ]
 
 FALLBACK_FT = 0.1623
+FEED_IN_UNIT_PRICE = 2.200
 
 CONF_TARIFF = "tariff"
 CONF_SUB_TARIFF = "sub_tariff"
+CONF_FEED_IN = "feed_in"
 
 SERVICE_REFRESH = "refresh"
 

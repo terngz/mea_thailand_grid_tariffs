@@ -358,17 +358,31 @@ class MeaTariffCoordinator(DataUpdateCoordinator):
 
         parsed, source_url = fetched
         updated_at = check_now.isoformat()
-        await self._save_holidays_file(parsed.dates, source_url, updated_at)
+
+        # year-aware merge: เก็บวันที่ของปีที่ fetched ไม่ได้ส่งกลับมา (เช่นหน้าเว็บเหลือแค่ปีถัดไป)
+        # เพื่อไม่ให้วันหยุดของปีปัจจุบัน (เช่น 31 ธ.ค.) หายไปตอนอัพเดท
+        existing = await self._read_holidays_file()
+        fetched_years = set(parsed.years)
+        preserved = {
+            d
+            for d in existing
+            if d[:4].isdigit() and int(d[:4]) not in fetched_years
+        }
+        merged = frozenset(set(parsed.dates) | preserved)
+        merged_years = _extract_years_from_dates(merged)
+
+        await self._save_holidays_file(merged, source_url, updated_at)
         _LOGGER.info(
-            "อัพเดทวันหยุด TOU สำเร็จ: %d วัน (ปี %s) จาก %s",
-            len(parsed.dates),
-            parsed.years,
+            "อัพเดทวันหยุด TOU สำเร็จ: %d วัน (ปี %s) จาก %s (เก็บปีเดิมไว้ %d วัน)",
+            len(merged),
+            merged_years,
             source_url,
+            len(preserved),
         )
         return {
-            "holidays": parsed.dates,
+            "holidays": merged,
             "holiday_names": parsed.names,
-            "holiday_years": parsed.years,
+            "holiday_years": merged_years,
             "holiday_source": "mea_web",
             "holidays_updated_at": updated_at,
         }
@@ -434,7 +448,7 @@ class MeaTariffCoordinator(DataUpdateCoordinator):
         needs_current = now.year not in years
         needs_next = (
             now.month == 12
-            and now.day >= 20
+            and now.day >= 28
             and (now.year + 1) not in years
         )
         if not (needs_current or needs_next):

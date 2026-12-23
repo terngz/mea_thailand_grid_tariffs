@@ -13,12 +13,24 @@
         "title": "MEA Thailand Grid Tariffs",
         "description": "เลือกอัตราที่ต้องการติดตาม",
         "data": {
-          "sub_tariff": "เลือกประเภทการใช้ไฟฟ้า"
+          "sub_tariff": "เลือกประเภทการใช้ไฟฟ้า",
+          "feed_in": "สำหรับผู้ขายไฟฟ้า: เพิ่มเซนเซอร์ราคารับซื้อไฟฟ้า (Feed-in) MEA 2.200 บาท/หน่วย"
         }
       }
     },
     "abort": {
       "already_configured": "ตั้งค่าประเภทนี้ไว้แล้ว"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ตั้งค่า MEA Thailand Grid Tariffs",
+        "description": "เปิด/ปิดเซนเซอร์เสริมสำหรับรายการอัตรานี้",
+        "data": {
+          "feed_in": "สำหรับผู้ขายไฟฟ้า: เพิ่มเซนเซอร์ราคารับซื้อไฟฟ้า (Feed-in) MEA 2.200 บาท/หน่วย"
+        }
+      }
     }
   },
   "selector": {

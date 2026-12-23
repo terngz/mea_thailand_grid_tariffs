@@ -16,9 +16,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import homeassistant.util.dt as dt_util
 
 from .const import (
+    CONF_FEED_IN,
     CONF_SUB_TARIFF,
     DOMAIN,
     ENTITY_ID_BASE,
+    FEED_IN_UNIT_PRICE,
     INTEGRATION_NAME,
     sub_tariff_id_slug,
     sub_tariff_label,
@@ -87,6 +89,11 @@ def _day_type_at(now, holidays: AbstractSet[str]) -> str:
     return "Weekday"
 
 
+def _is_feed_in_enabled(entry: ConfigEntry) -> bool:
+    """คืน True ถ้า entry นี้เปิดใช้ sensor Feed-in Unit Price (data หรือ options)."""
+    return bool(entry.options.get(CONF_FEED_IN, entry.data.get(CONF_FEED_IN, False)))
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, add_entities: AddEntitiesCallback
 ) -> None:
@@ -141,6 +148,10 @@ async def async_setup_entry(
 
     # 4. ค่า Ft Rate
     entities.append(MeaFtSensor(coordinator, entry))
+
+    # 5. Feed-in Unit Price (ตัวเลือกเสริม — เปิดผ่าน config flow / options flow)
+    if _is_feed_in_enabled(entry):
+        entities.append(MeaFeedInSensor(coordinator, entry))
 
     add_entities(entities)
 
@@ -421,3 +432,21 @@ class MeaFtSensor(MeaBase):
             return {}
         ft = self.coordinator.data.get("ft")
         return {"satang_per_unit": round(ft * 100, 2) if ft is not None else None}
+
+
+class MeaFeedInSensor(MeaBase):
+    """ราคารับซื้อไฟฟ้า (Feed-in) คงที่ สำหรับผู้ขายไฟฟ้า (บาท/kWh)."""
+
+    _attr_native_unit_of_measurement = f"{CURRENCY}/kWh"
+    _attr_icon = "mdi:transmission-tower-export"
+    _attr_suggested_display_precision = 3
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry)
+        self._attr_unique_id = f"{entry.entry_id}_feed_in"
+        self._attr_name = "Feed-in Unit Price"
+        self.entity_id = f"sensor.{ENTITY_ID_BASE}_{self._id_slug}_feed_in"
+
+    @property
+    def native_value(self):
+        return FEED_IN_UNIT_PRICE

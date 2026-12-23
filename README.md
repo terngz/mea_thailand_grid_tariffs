@@ -21,8 +21,9 @@ Custom Component for Home Assistant to parse real-time electricity tariff rates 
   * **Rate 2.2.2:** TOU < 12 kV (On-Peak / Off-Peak)
 * **Automatic Ft Tracking:** Fetches current Ft values with satang-per-unit state attributes.
 * **Service Charge Tracking:** Dedicated monthly base service charge entity per tariff selection.
+* **Optional Feed-in Unit Price (Electricity Seller):** Optional sensor showing the MEA feed-in purchase price (2.200 THB/kWh) for electricity sellers. Enable it with the checkbox during setup, or later from the integration's Options flow.
 * **TOU Status Tracking:** Status and day-type sensors indicating current On-Peak / Off-Peak period (accounting for weekends and MEA public holidays).
-* **Local-First Holiday Sync:** The MEA TOU Off-Peak holiday list is fetched from the official MEA website and stored in `holidays.txt`. On subsequent runs the local file is used first, and the website is only queried when the current year is missing or during the December 20–31 rollover window for next year's holidays.
+* **Local-First Holiday Sync:** The MEA TOU Off-Peak holiday list is fetched from the official MEA website and stored in `holidays.txt`. On subsequent runs the local file is used first, and the website is only queried when the current year is missing or during the December 28–31 rollover window for next year's holidays. Existing holiday dates for years not returned by the website are preserved when the file is updated.
 * **Manual Holiday Refresh:** TOU configurations include a **Refresh holidays** button that forces an immediate fetch from the MEA website and rewrites `holidays.txt`, bypassing the automatic schedule and cooldown checks.
 * **UI Config Flow:** Easy configuration directly through the Home Assistant interface, with a first step to choose the tariff category (Type 1 Residential or Type 2 Small General Service).
 
@@ -38,6 +39,7 @@ The entities generated depend on the sub-tariff category selected during integra
 | :--- | :--- | :---: | :--- |
 | **Tier Rate** | `sensor.mea_thailand_grid_tariff_<slug>_tier<N>_<range>` | `THB/kWh` | Step/tiered consumption rate |
 | **Ft Rate** | `sensor.mea_thailand_grid_tariff_<slug>_ft_rate` | `THB/kWh` | Global current Ft variable rate |
+| **Feed-in Unit Price** | `sensor.mea_thailand_grid_tariff_<slug>_feed_in` | `THB/kWh` | Optional MEA feed-in purchase price for electricity sellers (2.200) |
 | **Service Charge** | `sensor.mea_thailand_grid_tariff_<slug>_service_charge` | `THB` | Base monthly service fee |
 | **On Peak Rate** | `sensor.mea_thailand_grid_tariff_<slug>_on_peak` | `THB/kWh` | TOU peak electricity rate |
 | **Off Peak Rate** | `sensor.mea_thailand_grid_tariff_<slug>_off_peak` | `THB/kWh` | TOU off-peak electricity rate |
@@ -160,7 +162,7 @@ TOU tariffs treat MEA public holidays as Off-Peak days for the entire day. The i
 ### How the holiday list is kept up to date
 
 * **Local-first loading:** On startup and on normal refreshes, the integration reads the local `holidays.txt` first instead of fetching the MEA website. The website is only fetched when the local file does not yet contain the current year's holidays.
-* **Automatic yearly rollover check:** During the December 20–31 window, the integration checks whether next year's holidays are already present. If not, it fetches the updated list from the MEA website once per day (with a 24-hour cooldown between attempts) and writes it to `holidays.txt`.
+* **Automatic yearly rollover check:** During the December 28–31 window, the integration checks whether next year's holidays are already present. If not, it fetches the updated list from the MEA website once per day (with a 24-hour cooldown between attempts) and writes it to `holidays.txt`. Dates belonging to years not returned by the website are preserved, so the current year's holidays (including December 31) are kept when the website only publishes next year's list.
 * **Manual force refresh:** For TOU configurations, the **Refresh holidays** button performs an immediate fetch from the MEA website and rewrites `holidays.txt`, bypassing the yearly window and cooldown checks.
 * **Offline fallback:** If the MEA website is unavailable, the integration keeps using the last known holidays from memory or `holidays.txt`; the TOU status sensors continue to work with weekend and time-of-day rules.
 
@@ -201,8 +203,9 @@ The **TOU Day Type** sensor exposes the current holiday metadata as state attrib
 4. Choose the **tariff category**:
    * **Residential (Type 1)** — household tariffs
    * **Small General Service (Type 2)** — small business tariffs
-5. Then select the specific rate you want to track (e.g. Type 1.1 < 150 Units, Type 2.1.2 < 12 kV, Type 2.2.1 TOU, etc.)
+5. Then select the specific rate you want to track (e.g. Type 1.1 < 150 Units, Type 2.1.2 < 12 kV, Type 2.2.1 TOU, etc.). Electricity sellers can also tick **For electricity sellers: add MEA Thailand Grid Tariff Feed-in Unit price (2.200 THB/kWh)** to add the optional Feed-in sensor.
 6. Click **Submit**.
+7. Existing entries can enable or disable the Feed-in sensor later from the integration's **Configure** (Options flow).
 
 ---
 
